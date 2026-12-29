@@ -541,7 +541,7 @@ Strictly JSON array format me reply karo bina markdown:
     );
   }
 
-    Widget _buildTasks() {
+  Widget _buildTasks() {
     return ListView.builder(
       padding: const EdgeInsets.all(10),
       itemCount: _tasks.length,
@@ -603,6 +603,5 @@ Strictly JSON array format me reply karo bina markdown:
       ),
     );
   }
-}
-  
+}    
   
