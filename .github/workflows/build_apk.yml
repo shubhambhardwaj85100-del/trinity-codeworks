@@ -33,7 +33,7 @@ jobs:
           cp app_main.dart lib/main.dart
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           sed -i 's/android:label="my_office"/android:label="My Office"/g' "$MANIFEST"
-          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <application|' "$MANIFEST"
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <queries><intent><action android:name="android.speech.RecognitionService" /></intent></queries>\n    <application|' "$MANIFEST"
           flutter pub get
 
       - name: Build APK
@@ -45,3 +45,4 @@ jobs:
         with:
           name: my-office-apk
           path: mobile_app/build/app/outputs/flutter-apk/app-release.apk
+
