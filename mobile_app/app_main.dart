@@ -517,4 +517,30 @@ Strictly JSON array format me reply karo bina markdown:
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextField(controller: k, obscureText:
+                              TextField(controller: k, obscureText: true, decoration: const InputDecoration(labelText: "Gemini API Key")),
+                TextField(controller: m, decoration: const InputDecoration(labelText: "Model Name")),
+                TextField(controller: r, decoration: const InputDecoration(labelText: "GitHub Repo (owner/repo)")),
+                TextField(controller: p, obscureText: true, decoration: const InputDecoration(labelText: "GitHub PAT (Optional)")),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
+            ElevatedButton(
+              onPressed: () {
+                setState(() {
+                  _apiKey = k.text.trim();
+                  _model = m.text.trim();
+                  _repo = r.text.trim();
+                  _pat = p.text.trim();
+                });
+                _savePrefs();
+                Navigator.pop(ctx);
+              },
+              child: const Text("Save"),
+            ),
+          ],
+        ),
+      );
+    }
+}
