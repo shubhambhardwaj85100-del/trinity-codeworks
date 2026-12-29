@@ -85,6 +85,16 @@ class _OfficeHomeState extends State<OfficeHome> {
   bool _voiceOut = true, _busy = false, _listening = false;
   String _liveWords = "";
 
+  static const List<String> _fallbackModels = [
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-1.5-flash",
+  ];
+
   final stt.SpeechToText _speech = stt.SpeechToText();
   final FlutterTts _tts = FlutterTts();
   final TextEditingController _inputCtrl = TextEditingController();
@@ -130,9 +140,13 @@ class _OfficeHomeState extends State<OfficeHome> {
     try {
       await _speech.initialize(
         onStatus: (s) {
-          if (s == "done" || s == "notListening") setState(() => _listening = false);
+          if (s == "done" || s == "notListening") {
+            if (mounted) setState(() => _listening = false);
+          }
         },
-        onError: (_) => setState(() => _listening = false),
+        onError: (_) {
+          if (mounted) setState(() => _listening = false);
+        },
       );
       await _tts.setLanguage("hi-IN");
       await _tts.setSpeechRate(0.48);
@@ -147,7 +161,10 @@ class _OfficeHomeState extends State<OfficeHome> {
     }
     final ok = await _speech.initialize();
     if (!ok) return;
-    setState(() { _listening = true; _liveWords = ""; });
+    setState(() {
+      _listening = true;
+      _liveWords = "";
+    });
     await _speech.listen(
       localeId: "hi_IN",
       onResult: (r) {
@@ -168,38 +185,61 @@ class _OfficeHomeState extends State<OfficeHome> {
   }
 
   Future<String> _callGemini(String prompt) async {
-    if (_apiKey.trim().isEmpty) throw Exception("Settings me Gemini API Key daalein.");
-    final url = Uri.parse(
-      "https://generativelanguage.googleapis.com/v1beta/models/${_model.trim()}:generateContent?key=${_apiKey.trim()}",
-    );
-    final body = jsonEncode({
-      "contents": [
-        {"parts": [{"text": prompt}]}
-      ],
-      "generationConfig": {"temperature": 0.7}
-    });
+    if (_apiKey.trim().isEmpty) {
+      throw Exception("Settings me Gemini API Key daalein.");
+    }
+
+    final models = <String>[];
+    if (_model.trim().isNotEmpty) models.add(_model.trim());
+    for (final m in _fallbackModels) {
+      if (!models.contains(m)) models.add(m);
+    }
+
     Exception? lastErr;
-    for (int i = 1; i <= 4; i++) {
-      try {
-        final res = await http.post(url, headers: {"Content-Type": "application/json"}, body: body).timeout(const Duration(seconds: 60));
-        if (res.statusCode == 200) {
-          final data = jsonDecode(res.body);
-          final text = data["candidates"]?[0]?["content"]?["parts"]?[0]?["text"] as String?;
-          if (text != null && text.trim().isNotEmpty) return text.trim();
-          throw Exception("Empty response");
+
+    for (final modelName in models) {
+      final url = Uri.parse(
+        "https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent?key=${_apiKey.trim()}",
+      );
+      final body = jsonEncode({
+        "contents": [
+          {
+            "parts": [
+              {"text": prompt}
+            ]
+          }
+        ],
+        "generationConfig": {"temperature": 0.7}
+      });
+
+      for (int attempt = 1; attempt <= 2; attempt++) {
+        try {
+          final res = await http
+              .post(url, headers: {"Content-Type": "application/json"}, body: body)
+              .timeout(const Duration(seconds: 45));
+
+          if (res.statusCode == 200) {
+            final data = jsonDecode(res.body);
+            final text = data["candidates"]?[0]?["content"]?["parts"]?[0]?["text"] as String?;
+            if (text != null && text.trim().isNotEmpty) return text.trim();
+            throw Exception("Empty response from $modelName");
+          }
+
+          lastErr = Exception("HTTP ${res.statusCode} ($modelName): ${res.body}");
+
+          if (res.statusCode == 503 || res.statusCode == 429) {
+            await Future.delayed(Duration(seconds: 2 * attempt));
+            continue;
+          }
+          break;
+        } catch (e) {
+          lastErr = Exception("$modelName failed: $e");
+          if (attempt < 2) await Future.delayed(const Duration(seconds: 2));
         }
-        lastErr = Exception("HTTP ${res.statusCode}: ${res.body}");
-        if (res.statusCode == 503 || res.statusCode == 429) {
-          await Future.delayed(Duration(seconds: 3 * i));
-          continue;
-        }
-        throw lastErr;
-      } catch (e) {
-        lastErr = Exception(e.toString());
-        if (i < 4) await Future.delayed(Duration(seconds: 3 * i));
       }
     }
-    throw lastErr ?? Exception("Gemini busy hai, baad me try karein.");
+
+    throw lastErr ?? Exception("Saare Gemini models busy hain, thodi der baad try karein.");
   }
 
   Future<void> _runMeeting(String order) async {
@@ -232,15 +272,29 @@ Strictly JSON array format me reply karo bina markdown:
       final raw = await _callGemini(prompt);
       final cleaned = raw.replaceAll("```json", "").replaceAll("```", "").trim();
       final s = cleaned.indexOf("["), e = cleaned.lastIndexOf("]");
-      final parsed = (s != -1 && e != -1)
-          ? jsonDecode(cleaned.substring(s, e + 1)) as List
-          : [{"name": "Arya", "text": cleaned}];
+
+      List<dynamic> parsed = [];
+      if (s != -1 && e != -1) {
+        try {
+          parsed = jsonDecode(cleaned.substring(s, e + 1)) as List;
+        } catch (_) {
+          parsed = [];
+        }
+      }
+      if (parsed.isEmpty) {
+        parsed = [
+          {"name": "Arya", "text": cleaned}
+        ];
+      }
+
       for (final item in parsed) {
         final p = kAgents.firstWhere(
           (a) => a.name.toLowerCase() == (item["name"] ?? "").toString().toLowerCase(),
           orElse: () => kAgents[0],
         );
         final txt = (item["text"] ?? "").toString();
+        if (txt.trim().isEmpty) continue;
+
         setState(() => _meeting.add(ChatMsg("${p.name} (${p.role})", p.emoji, txt, false)));
         _scrollMeet();
         await _speak("${p.name} bol raha hai: $txt");
@@ -351,7 +405,11 @@ Strictly JSON array format me reply karo bina markdown:
                   itemBuilder: (_, i) => _bubble(_meeting[i]),
                 ),
         ),
-        if (_busy) const Padding(padding: EdgeInsets.all(6), child: Text("Team meeting chal rahi hai...")),
+        if (_busy)
+          const Padding(
+            padding: EdgeInsets.all(6),
+            child: Text("Team meeting chal rahi hai..."),
+          ),
         Container(
           padding: const EdgeInsets.all(8),
           color: const Color(0xFF111827),
@@ -486,61 +544,4 @@ Strictly JSON array format me reply karo bina markdown:
   Widget _buildTasks() {
     return ListView.builder(
       padding: const EdgeInsets.all(10),
-      itemCount: _tasks.length,
-      itemBuilder: (_, i) => Card(
-        child: ListTile(
-          leading: const Icon(Icons.task_alt, color: Color(0xFF00B894)),
-          title: Text(_tasks[i]["task"] ?? ""),
-          subtitle: Text(_tasks[i]["time"] ?? ""),
-          trailing: IconButton(
-            icon: const Icon(Icons.delete_outline),
-            onPressed: () {
-              setState(() => _tasks.removeAt(i));
-              _savePrefs();
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _openSettings() {
-    final k = TextEditingController(text: _apiKey);
-    final m = TextEditingController(text: _model);
-    final r = TextEditingController(text: _repo);
-    final p = TextEditingController(text: _pat);
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text("My Office Settings"),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-                              TextField(controller: k, obscureText: true, decoration: const InputDecoration(labelText: "Gemini API Key")),
-                TextField(controller: m, decoration: const InputDecoration(labelText: "Model Name")),
-                TextField(controller: r, decoration: const InputDecoration(labelText: "GitHub Repo (owner/repo)")),
-                TextField(controller: p, obscureText: true, decoration: const InputDecoration(labelText: "GitHub PAT (Optional)")),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
-            ElevatedButton(
-              onPressed: () {
-                setState(() {
-                  _apiKey = k.text.trim();
-                  _model = m.text.trim();
-                  _repo = r.text.trim();
-                  _pat = p.text.trim();
-                });
-                _savePrefs();
-                Navigator.pop(ctx);
-              },
-              child: const Text("Save"),
-            ),
-          ],
-        ),
-      );
-    }
-}
+  
