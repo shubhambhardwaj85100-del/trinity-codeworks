@@ -1,11 +1,13 @@
 import os
 from crewai import Agent, Crew, Process, Task, LLM
 
+
 llm = LLM(
-    model="gemini/gemini-2.0-flash",
+    model="gemini/gemini-3.8-flash",
     api_key=os.getenv("GEMINI_API_KEY"),
     temperature=0.7
 )
+
 
 MEMBERS = {
     "Arya": ("Chief Orchestrator", "CEO goal todo aur team coordinate karo", "Tu Arya hai, Trinity Codeworks ka dimaag."),
