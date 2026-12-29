@@ -541,7 +541,68 @@ Strictly JSON array format me reply karo bina markdown:
     );
   }
 
-  Widget _buildTasks() {
+    Widget _buildTasks() {
     return ListView.builder(
       padding: const EdgeInsets.all(10),
+      itemCount: _tasks.length,
+      itemBuilder: (_, i) => Card(
+        child: ListTile(
+          leading: const Icon(Icons.task_alt, color: Color(0xFF00B894)),
+          title: Text(_tasks[i]["task"] ?? ""),
+          subtitle: Text(_tasks[i]["time"] ?? ""),
+          trailing: IconButton(
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () {
+              setState(() => _tasks.removeAt(i));
+              _savePrefs();
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openSettings() {
+    final k = TextEditingController(text: _apiKey);
+    final m = TextEditingController(text: _model);
+    final r = TextEditingController(text: _repo);
+    final p = TextEditingController(text: _pat);
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text("My Office Settings"),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: k, obscureText: true, decoration: const InputDecoration(labelText: "Gemini API Key")),
+              TextField(controller: m, decoration: const InputDecoration(labelText: "Model Name")),
+              TextField(controller: r, decoration: const InputDecoration(labelText: "GitHub Repo (owner/repo)")),
+              TextField(controller: p, obscureText: true, decoration: const InputDecoration(labelText: "GitHub PAT (Optional)")),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
+          ElevatedButton(
+            onPressed: () async {
+              setState(() {
+                _apiKey = k.text.trim();
+                _model = m.text.trim();
+                _repo = r.text.trim();
+                _pat = p.text.trim();
+              });
+              await _savePrefs();
+              Navigator.pop(ctx);
+            },
+            child: const Text("Save"),
+          ),
+        ],
+      ),
+    );
+  }
+}
+  
   
