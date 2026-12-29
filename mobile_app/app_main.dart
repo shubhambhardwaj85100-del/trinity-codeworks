@@ -7,22 +7,25 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class AgentProfile {
-  final String name;
-  final String role;
-  final String tagline;
-  final String emoji;
+  final String name, role, tagline, emoji;
   final Color color;
   const AgentProfile(this.name, this.role, this.tagline, this.emoji, this.color);
 }
 
+class ChatMsg {
+  final String sender, emoji, text;
+  final bool isCeo;
+  ChatMsg(this.sender, this.emoji, this.text, this.isCeo);
+}
+
 const List<AgentProfile> kAgents = [
-  AgentProfile("Arya", "Chief Orchestrator", "Goal todo aur team coordinate karo", "🧠", Color(0xFF6C5CE7)),
+  AgentProfile("Arya", "Chief Orchestrator", "Goal todo aur team coordinate", "🧠", Color(0xFF6C5CE7)),
   AgentProfile("Vikram", "Chief-of-Staff", "Planning, priority aur reports", "📋", Color(0xFF0984E3)),
   AgentProfile("Meera", "Supervisor & Auditor", "Quality aur dedication audit", "🔍", Color(0xFF00B894)),
   AgentProfile("Arjun", "Lead Architect", "Software/website architecture", "🏗️", Color(0xFFE17055)),
   AgentProfile("Kabir", "Backend Engineer", "APIs aur database", "⚙️", Color(0xFF00CEC9)),
   AgentProfile("Rohan", "Frontend Dev", "Responsive UI code", "💻", Color(0xFF74B9FF)),
-  AgentProfile("Dev", "Cloning Expert", "Open-source clone & license check", "🍴", Color(0xFFA29BFE)),
+  AgentProfile("Dev", "Cloning Expert", "Open-source clone & license", "🍴", Color(0xFFA29BFE)),
   AgentProfile("Karan", "DevOps", "Free hosting & deployment", "🚀", Color(0xFFFDCB6E)),
   AgentProfile("Siddharth", "QA & Security", "Testing aur bug fix", "🛡️", Color(0xFFD63031)),
   AgentProfile("Nakul", "AI Builder", "Naye AI assistants design", "🤖", Color(0xFFE84393)),
@@ -62,21 +65,11 @@ class MyOfficeApp extends StatelessWidget {
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: const Color(0xFF0B1020),
         appBarTheme: const AppBarTheme(backgroundColor: Color(0xFF111827), elevation: 0),
-        cardColor: const Color(0xFF1A2238),
         colorScheme: const ColorScheme.dark(primary: Color(0xFF6C5CE7), secondary: Color(0xFF00B894)),
       ),
       home: const OfficeHome(),
     );
   }
-}
-
-class ChatMsg {
-  final String sender;
-  final String emoji;
-  final String text;
-  final bool isCeo;
-  final DateTime time;
-  ChatMsg(this.sender, this.emoji, this.text, this.isCeo) : time = DateTime.now();
 }
 
 class OfficeHome extends StatefulWidget {
@@ -87,26 +80,18 @@ class OfficeHome extends StatefulWidget {
 
 class _OfficeHomeState extends State<OfficeHome> {
   int _tab = 0;
-  String _apiKey = "";
-  String _model = "gemini-3.8-flash";
-  String _repo = "shubhambhardwaj85100-del/trinity-codeworks";
-  String _pat = "";
-  bool _voiceOut = true;
-  bool _busy = false;
+  String _apiKey = "", _model = "gemini-3.8-flash";
+  String _repo = "shubhambhardwaj85100-del/trinity-codeworks", _pat = "";
+  bool _voiceOut = true, _busy = false, _listening = false;
+  String _liveWords = "";
 
   final stt.SpeechToText _speech = stt.SpeechToText();
   final FlutterTts _tts = FlutterTts();
-  bool _listening = false;
-  String _liveWords = "";
-
   final TextEditingController _inputCtrl = TextEditingController();
   final List<ChatMsg> _meeting = [];
   final List<Map<String, String>> _tasks = [];
   final ScrollController _meetScroll = ScrollController();
-
-  final List<AgentProfile> _meetingTeam = [
-    kAgents[0], kAgents[1], kAgents[2], kAgents[30], kAgents[31],
-  ];
+  final List<AgentProfile> _meetingTeam = [kAgents[0], kAgents[1], kAgents[2], kAgents[30], kAgents[31]];
 
   @override
   void initState() {
@@ -117,16 +102,16 @@ class _OfficeHomeState extends State<OfficeHome> {
 
   Future<void> _loadPrefs() async {
     final sp = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       _apiKey = sp.getString("apiKey") ?? "";
       _model = sp.getString("model") ?? "gemini-3.8-flash";
       _repo = sp.getString("repo") ?? _repo;
       _pat = sp.getString("pat") ?? "";
       _voiceOut = sp.getBool("voiceOut") ?? true;
-      final savedTasks = sp.getString("tasks");
-      if (savedTasks != null) {
-        final list = jsonDecode(savedTasks) as List;
-        _tasks.addAll(list.map((e) => Map<String, String>.from(e)));
+      final saved = sp.getString("tasks");
+      if (saved != null) {
+        _tasks.addAll((jsonDecode(saved) as List).map((e) => Map<String, String>.from(e)));
       }
     });
   }
@@ -161,14 +146,8 @@ class _OfficeHomeState extends State<OfficeHome> {
       return;
     }
     final ok = await _speech.initialize();
-    if (!ok) {
-      _snack("Mic permission chahiye. Phone settings se allow karein.");
-      return;
-    }
-    setState(() {
-      _listening = true;
-      _liveWords = "";
-    });
+    if (!ok) return;
+    setState(() { _listening = true; _liveWords = ""; });
     await _speech.listen(
       localeId: "hi_IN",
       onResult: (r) {
@@ -188,66 +167,50 @@ class _OfficeHomeState extends State<OfficeHome> {
     } catch (_) {}
   }
 
-  void _snack(String m) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
-  }
-
-  // Gemini API call with 503 retry
   Future<String> _callGemini(String prompt) async {
-    if (_apiKey.trim().isEmpty) {
-      throw Exception("Pehle Settings me Gemini API Key daalein.");
-    }
+    if (_apiKey.trim().isEmpty) throw Exception("Settings me Gemini API Key daalein.");
     final url = Uri.parse(
       "https://generativelanguage.googleapis.com/v1beta/models/${_model.trim()}:generateContent?key=${_apiKey.trim()}",
     );
     final body = jsonEncode({
       "contents": [
-        {
-          "parts": [
-            {"text": prompt}
-          ]
-        }
+        {"parts": [{"text": prompt}]}
       ],
       "generationConfig": {"temperature": 0.7}
     });
-
     Exception? lastErr;
     for (int i = 1; i <= 4; i++) {
       try {
-        final res = await http
-            .post(url, headers: {"Content-Type": "application/json"}, body: body)
-            .timeout(const Duration(seconds: 60));
+        final res = await http.post(url, headers: {"Content-Type": "application/json"}, body: body).timeout(const Duration(seconds: 60));
         if (res.statusCode == 200) {
           final data = jsonDecode(res.body);
           final text = data["candidates"]?[0]?["content"]?["parts"]?[0]?["text"] as String?;
           if (text != null && text.trim().isNotEmpty) return text.trim();
-          throw Exception("Empty response from Gemini");
-        } else {
-          lastErr = Exception("HTTP ${res.statusCode}: ${res.body}");
-          if (res.statusCode == 503 || res.statusCode == 429) {
-            await Future.delayed(Duration(seconds: 3 * i));
-            continue;
-          }
-          throw lastErr;
+          throw Exception("Empty response");
         }
+        lastErr = Exception("HTTP ${res.statusCode}: ${res.body}");
+        if (res.statusCode == 503 || res.statusCode == 429) {
+          await Future.delayed(Duration(seconds: 3 * i));
+          continue;
+        }
+        throw lastErr;
       } catch (e) {
         lastErr = Exception(e.toString());
         if (i < 4) await Future.delayed(Duration(seconds: 3 * i));
       }
     }
-    throw lastErr ?? Exception("Gemini busy hai, thodi der baad try karein.");
+    throw lastErr ?? Exception("Gemini busy hai, baad me try karein.");
   }
 
-  Future<void> _runMeeting(String ceoOrder) async {
-    if (ceoOrder.trim().isEmpty || _busy) return;
+  Future<void> _runMeeting(String order) async {
+    if (order.trim().isEmpty || _busy) return;
     setState(() {
       _busy = true;
       _inputCtrl.clear();
       _liveWords = "";
-      _meeting.add(ChatMsg("CEO (Aap)", "👑", ceoOrder.trim(), true));
+      _meeting.add(ChatMsg("CEO (Aap)", "👑", order.trim(), true));
       _tasks.insert(0, {
-        "task": ceoOrder.trim(),
+        "task": order.trim(),
         "time": DateTime.now().toString().substring(0, 16),
         "status": "In Progress"
       });
@@ -255,194 +218,54 @@ class _OfficeHomeState extends State<OfficeHome> {
     _savePrefs();
     _scrollMeet();
 
-    final teamDesc = _meetingTeam
-        .map((a) => "${a.name} (${a.role}): ${a.tagline}")
-        .join("\n");
-
+    final teamDesc = _meetingTeam.map((a) => "${a.name} (${a.role}): ${a.tagline}").join("\n");
     final prompt = """
-Tu Trinity Codeworks ki AI team hai. CEO ka order: "$ceoOrder"
-Team members:
+Tu Trinity Codeworks ki AI team hai. CEO ka order: "$order"
+Team:
 $teamDesc
-
-Har member apne character me Hinglish me 2-3 crisp lines me apna vichar/report de aur ek useful action step batae.
-Aur last me Meera dedication audit kare.
-Strictly JSON array format me reply karo, bina markdown:
+Har member apne character me Hinglish me 2-3 lines me report de aur action step batae.
+Strictly JSON array format me reply karo bina markdown:
 [{"name":"Arya","text":"..."},{"name":"Vijay","text":"..."}]
 """;
 
     try {
       final raw = await _callGemini(prompt);
       final cleaned = raw.replaceAll("```json", "").replaceAll("```", "").trim();
-      final start = cleaned.indexOf("[");
-      final end = cleaned.lastIndexOf("]");
-      List<dynamic> parsed = [];
-      if (start != -1 && end != -1) {
-        parsed = jsonDecode(cleaned.substring(start, end + 1)) as List;
-      }
-      if (parsed.isEmpty) {
-        parsed = [
-          {
-            "name": "Arya",
-            "text": cleaned,
-          }
-        ];
-      }
+      final s = cleaned.indexOf("["), e = cleaned.lastIndexOf("]");
+      final parsed = (s != -1 && e != -1)
+          ? jsonDecode(cleaned.substring(s, e + 1)) as List
+          : [{"name": "Arya", "text": cleaned}];
       for (final item in parsed) {
-        final name = (item["name"] ?? "Arya").toString();
-        final text = (item["text"] ?? "").toString();
-        final profile = kAgents.firstWhere(
-          (a) => a.name.toLowerCase() == name.toLowerCase(),
+        final p = kAgents.firstWhere(
+          (a) => a.name.toLowerCase() == (item["name"] ?? "").toString().toLowerCase(),
           orElse: () => kAgents[0],
         );
-        setState(() {
-          _meeting.add(ChatMsg("${profile.name} (${profile.role})", profile.emoji, text, false));
-        });
+        final txt = (item["text"] ?? "").toString();
+        setState(() => _meeting.add(ChatMsg("${p.name} (${p.role})", p.emoji, txt, false)));
         _scrollMeet();
-        await _speak("${profile.name} bol raha hai: $text");
-        await Future.delayed(const Duration(milliseconds: 400));
+        await _speak("${p.name} bol raha hai: $txt");
+        await Future.delayed(const Duration(milliseconds: 300));
       }
-    } catch (e) {
-      setState(() {
-        _meeting.add(ChatMsg("System", "⚠️", "Error: $e", false));
-      });
+    } catch (err) {
+      setState(() => _meeting.add(ChatMsg("System", "⚠️", "Error: $err", false)));
     } finally {
       setState(() => _busy = false);
       _scrollMeet();
     }
   }
 
-  Future<void> _chatWithAgent(AgentProfile agent) async {
-    final ctrl = TextEditingController();
-    final msgs = <ChatMsg>[];
-    setState(() => _busy = false);
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF111827),
-      builder: (ctx) {
-        return StatefulBuilder(builder: (ctx, setSheet) {
-          Future<void> send(String q) async {
-            if (q.trim().isEmpty) return;
-            msgs.add(ChatMsg("CEO", "👑", q.trim(), true));
-            ctrl.clear();
-            setSheet(() {});
-            final prompt = """
-Tu ${agent.name} hai, Trinity Codeworks me ${agent.role}. Tagline: ${agent.tagline}.
-CEO ne poocha: "$q"
-Dedication ke saath Hinglish me crisp aur actionable jawab de. Free tools hi suggest kar.
-""";
-            try {
-              final ans = await _callGemini(prompt);
-              msgs.add(ChatMsg("${agent.name} (${agent.role})", agent.emoji, ans, false));
-              setSheet(() {});
-              await _speak(ans);
-            } catch (e) {
-              msgs.add(ChatMsg("Error", "⚠️", e.toString(), false));
-              setSheet(() {});
-            }
-          }
-
-          return Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.of(ctx).viewInsets.bottom,
-              left: 12,
-              right: 12,
-              top: 12,
-            ),
-            child: SizedBox(
-              height: MediaQuery.of(ctx).size.height * 0.72,
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      CircleAvatar(
-                        backgroundColor: agent.color,
-                        child: Text(agent.emoji, style: const TextStyle(fontSize: 20)),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(agent.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
-                            Text(agent.role, style: const TextStyle(color: Colors.white60, fontSize: 12)),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.pop(ctx),
-                      )
-                    ],
-                  ),
-                  const Divider(),
-                  Expanded(
-                    child: ListView.builder(
-                      itemCount: msgs.length,
-                      itemBuilder: (_, i) => _bubble(msgs[i]),
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: ctrl,
-                          decoration: InputDecoration(
-                            hintText: "${agent.name} se poochho...",
-                            filled: true,
-                            fillColor: const Color(0xFF1A2238),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                          ),
-                          onSubmitted: send,
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.send, color: Color(0xFF6C5CE7)),
-                        onPressed: () => send(ctrl.text),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          );
-        });
-      },
-    );
-  }
-
   Future<void> _triggerGitHubAction(String goal) async {
-    if (_pat.trim().isEmpty || _repo.trim().isEmpty) {
-      _snack("Settings me GitHub PAT aur Repo daalein.");
-      return;
-    }
-    setState(() => _busy = true);
-    try {
-      final uri = Uri.parse(
-        "https://api.github.com/repos/${_repo.trim()}/actions/workflows/daily_meeting.yml/dispatches",
-      );
-      final res = await http.post(
-        uri,
-        headers: {
-          "Authorization": "Bearer ${_pat.trim()}",
-          "Accept": "application/vnd.github+json",
-          "Content-Type": "application/json",
-        },
-        body: jsonEncode({
-          "ref": "main",
-          "inputs": {"ceo_goal": goal}
-        }),
-      );
-      if (res.statusCode == 204) {
-        _snack("✅ Cloud Team trigger ho gayi! GitHub Actions me report aayegi.");
-      } else {
-        _snack("GitHub error ${res.statusCode}: ${res.body}");
-      }
-    } catch (e) {
-      _snack("Error: $e");
-    } finally {
-      setState(() => _busy = false);
-    }
+    if (_pat.trim().isEmpty || _repo.trim().isEmpty) return;
+    final uri = Uri.parse("https://api.github.com/repos/${_repo.trim()}/actions/workflows/daily_meeting.yml/dispatches");
+    await http.post(
+      uri,
+      headers: {
+        "Authorization": "Bearer ${_pat.trim()}",
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json",
+      },
+      body: jsonEncode({"ref": "main", "inputs": {"ceo_goal": goal}}),
+    );
   }
 
   void _scrollMeet() {
@@ -457,12 +280,235 @@ Dedication ke saath Hinglish me crisp aur actionable jawab de. Free tools hi sug
     });
   }
 
-  void _openSettings() {
-    final keyCtrl = TextEditingController(text: _apiKey);
-    final modelCtrl = TextEditingController(text: _model);
-    final repoCtrl = TextEditingController(text: _repo);
-    final patCtrl = TextEditingController(text: _pat);
+  Widget _bubble(ChatMsg m) {
+    return Align(
+      alignment: m.isCeo ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 5),
+        padding: const EdgeInsets.all(12),
+        constraints: const BoxConstraints(maxWidth: 310),
+        decoration: BoxDecoration(
+          color: m.isCeo ? const Color(0xFF6C5CE7) : const Color(0xFF1A2238),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text("${m.emoji} ${m.sender}", style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            const SizedBox(height: 4),
+            Text(m.text, style: const TextStyle(height: 1.35)),
+          ],
+        ),
+      ),
+    );
+  }
 
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text("My Office • Trinity"),
+        actions: [
+          IconButton(
+            icon: Icon(_voiceOut ? Icons.volume_up : Icons.volume_off),
+            onPressed: () {
+              setState(() => _voiceOut = !_voiceOut);
+              _savePrefs();
+            },
+          ),
+          IconButton(icon: const Icon(Icons.settings), onPressed: _openSettings),
+        ],
+      ),
+      body: _tab == 0 ? _buildMeeting() : (_tab == 1 ? _buildTeam() : _buildTasks()),
+      bottomNavigationBar: BottomNavigationBar(
+        currentIndex: _tab,
+        onTap: (i) => setState(() => _tab = i),
+        items: const [
+          BottomNavigationBarItem(icon: Icon(Icons.groups), label: "Meeting"),
+          BottomNavigationBarItem(icon: Icon(Icons.people), label: "32 Team"),
+          BottomNavigationBarItem(icon: Icon(Icons.task_alt), label: "Tasks"),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMeeting() {
+    return Column(
+      children: [
+        Expanded(
+          child: _meeting.isEmpty
+              ? const Center(
+                  child: Text(
+                    "CEO Sir, mic dabakar bolein ya task likhein.\nAgents character ke roop me report denge!",
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white60),
+                  ),
+                )
+              : ListView.builder(
+                  controller: _meetScroll,
+                  padding: const EdgeInsets.all(10),
+                  itemCount: _meeting.length,
+                  itemBuilder: (_, i) => _bubble(_meeting[i]),
+                ),
+        ),
+        if (_busy) const Padding(padding: EdgeInsets.all(6), child: Text("Team meeting chal rahi hai...")),
+        Container(
+          padding: const EdgeInsets.all(8),
+          color: const Color(0xFF111827),
+          child: Row(
+            children: [
+              FloatingActionButton.small(
+                heroTag: "mic",
+                backgroundColor: _listening ? Colors.red : const Color(0xFF00B894),
+                onPressed: _toggleMic,
+                child: Icon(_listening ? Icons.stop : Icons.mic),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: TextField(
+                  controller: _inputCtrl,
+                  decoration: const InputDecoration(hintText: "CEO order likhein/bolen..."),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.send, color: Color(0xFF6C5CE7)),
+                onPressed: () => _runMeeting(_inputCtrl.text),
+              ),
+              IconButton(
+                icon: const Icon(Icons.cloud_upload, color: Color(0xFFFDCB6E)),
+                onPressed: () => _triggerGitHubAction(
+                  _inputCtrl.text.trim().isEmpty ? "10 clients lao" : _inputCtrl.text.trim(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTeam() {
+    return GridView.builder(
+      padding: const EdgeInsets.all(10),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        childAspectRatio: 1.5,
+        crossAxisSpacing: 8,
+        mainAxisSpacing: 8,
+      ),
+      itemCount: kAgents.length,
+      itemBuilder: (_, i) {
+        final a = kAgents[i];
+        return InkWell(
+          onTap: () => _chatAgent(a),
+          child: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A2238),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: a.color),
+            ),
+            child: Row(
+              children: [
+                CircleAvatar(backgroundColor: a.color, child: Text(a.emoji)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(a.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+                      Text(
+                        a.role,
+                        style: const TextStyle(fontSize: 11, color: Colors.white70),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _chatAgent(AgentProfile a) {
+    final ctrl = TextEditingController();
+    final msgs = <ChatMsg>[];
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF111827),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+          child: SizedBox(
+            height: 450,
+            child: Column(
+              children: [
+                ListTile(title: Text("${a.emoji} ${a.name}"), subtitle: Text(a.role)),
+                const Divider(),
+                Expanded(child: ListView(children: msgs.map((m) => _bubble(m)).toList())),
+                Row(
+                  children: [
+                    Expanded(child: TextField(controller: ctrl, decoration: const InputDecoration(hintText: "Poochho..."))),
+                    IconButton(
+                      icon: const Icon(Icons.send, color: Color(0xFF6C5CE7)),
+                      onPressed: () async {
+                        final q = ctrl.text.trim();
+                        if (q.isEmpty) return;
+                        setS(() => msgs.add(ChatMsg("CEO", "👑", q, true)));
+                        ctrl.clear();
+                        try {
+                          final ans = await _callGemini(
+                            "Tu ${a.name} (${a.role}) hai. Tagline: ${a.tagline}. CEO ne poocha: '$q'. Hinglish me crisp actionable jawab de.",
+                          );
+                          setS(() => msgs.add(ChatMsg(a.name, a.emoji, ans, false)));
+                          await _speak(ans);
+                        } catch (e) {
+                          setS(() => msgs.add(ChatMsg("Error", "⚠️", e.toString(), false)));
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTasks() {
+    return ListView.builder(
+      padding: const EdgeInsets.all(10),
+      itemCount: _tasks.length,
+      itemBuilder: (_, i) => Card(
+        child: ListTile(
+          leading: const Icon(Icons.task_alt, color: Color(0xFF00B894)),
+          title: Text(_tasks[i]["task"] ?? ""),
+          subtitle: Text(_tasks[i]["time"] ?? ""),
+          trailing: IconButton(
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () {
+              setState(() => _tasks.removeAt(i));
+              _savePrefs();
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openSettings() {
+    final k = TextEditingController(text: _apiKey);
+    final m = TextEditingController(text: _model);
+    final r = TextEditingController(text: _repo);
+    final p = TextEditingController(text: _pat);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -471,80 +517,4 @@ Dedication ke saath Hinglish me crisp aur actionable jawab de. Free tools hi sug
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextField(
-                controller: keyCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: "Gemini API Key",
-                  hintText: "Google AI Studio ki free key",
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: modelCtrl,
-                decoration: const InputDecoration(labelText: "Model Name"),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: repoCtrl,
-                decoration: const InputDecoration(labelText: "GitHub Repo (owner/repo)"),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: patCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: "GitHub PAT (Optional cloud trigger ke liye)",
-                ),
-              ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text("Agents ki awaaz sunai de (TTS)"),
-                value: _voiceOut,
-                onChanged: (v) => setState(() => _voiceOut = v),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
-          ElevatedButton(
-            onPressed: () {
-              setState(() {
-                _apiKey = keyCtrl.text.trim();
-                _model = modelCtrl.text.trim();
-                _repo = repoCtrl.text.trim();
-                _pat = patCtrl.text.trim();
-              });
-              _savePrefs();
-              Navigator.pop(ctx);
-              _snack("Settings save ho gayi ✅");
-            },
-            child: const Text("Save"),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _bubble(ChatMsg m) {
-    final align = m.isCeo ? CrossAxisAlignment.end : CrossAxisAlignment.start;
-    final bg = m.isCeo ? const Color(0xFF6C5CE7) : const Color(0xFF1A2238);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
-      child: Column(
-        crossAxisAlignment: align,
-        children: [
-          Row(
-            mainAxisAlignment: m.isCeo ? MainAxisAlignment.end : MainAxisAlignment.start,
-            children: [
-              Text("${m.emoji} ${m.sender}", style: const TextStyle(fontSize: 11, color: Colors.white60)),
-            ],
-          ),
-          const SizedBox(height: 3),
-          Container(
-            constraints: const BoxConstraints(maxWidth: 320),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              col
+              TextField(controller: k, obscureText:
