@@ -1,4 +1,4 @@
-crewai
+crewai[google-genai]
 python-dotenv
 litellm
 google-generativeai
