@@ -3,8 +3,8 @@ from crewai import Agent, Crew, Process, Task, LLM
 
 
 llm = LLM(
-    model="gemini/gemini-3.8-flash",
-    api_key=os.getenv("GEMINI_API_KEY"),
+    model="groq/llama-3.3-70b-versatile",
+    api_key=os.getenv("GROQ_API_KEY"),
     temperature=0.7
 )
 
